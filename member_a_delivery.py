@@ -125,7 +125,10 @@ class EventDelivery:
                 session = Session(owners, config["gap_timeout_ms"] / 1000)
                 self.sessions[payload["session_id"]] = session
 
-        fingerprint = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        fingerprint = json.dumps(
+            {key: value for key, value in payload.items() if key != "received_at"},
+            sort_keys=True, separators=(",", ":"),
+        )
         with session.condition:
             if seq in session.completed:
                 previous, reply = session.completed[seq]

@@ -28,7 +28,8 @@ shared.py defines the envelope, allowed event types, HTTP reply, rule program an
 ## Run the practice grader
 
 Run `python practice_grader.py` to start a temporary local service and test it over HTTP.
-To test an existing service, use `python practice_grader.py https://your-service.example`.
+For the full set of cases against the running local backend, use
+`python practice_grader.py http://127.0.0.1:8000 --extended`.
 Each run uses fresh synthetic sessions and exits with status 1 if it loses marks.
 
 The grader replays the included Night 0, sends a 30-request burst, checks replay and
@@ -39,3 +40,45 @@ long-running availability can produce a different contest score.
 
 The service uses the team's local rule compiler and requires no API key. Run one
 server process per instance because each process stores its own sessions in memory.
+
+## Check a decision by hand in PowerShell
+
+Run the following from the project folder. If the health request cannot connect, start
+`python server.py` in a second terminal. Each run starts a fresh session.
+
+```powershell
+$api = 'http://127.0.0.1:8000'
+Invoke-RestMethod "$api/health"
+function Send-NightEvent($payload) {
+    Invoke-RestMethod "$api/decide" -Method Post -ContentType 'application/json' -Body ($payload | ConvertTo-Json -Depth 20 -Compress)
+}
+$sample = Get-Content .\Night_Watch_Night_0.json -Raw | ConvertFrom-Json
+$start = $sample.deliveries[0].event
+$start.session_id = [guid]::NewGuid().ToString()
+# Keep Dhaka timestamps as strings across PowerShell versions and local time zones.
+$start.ts = $start.received_at = $start.config.night_start = '2026-12-10T22:30:00+06:00'
+$start.config.night_end = '2026-12-11T04:00:00+06:00'
+$start.config.rules.rules = @(
+    @{ id='review'; priority=1; enabled=$true; text='If the amount is at least 1 Taka, hold it as mule activity, and keep checking the rest.' }
+    @{ id='block'; priority=2; enabled=$true; text='If the amount is at least 500 Taka, decline it as card testing, and keep checking the rest.' }
+)
+Send-NightEvent $start
+
+$payment = $sample.deliveries[5].event
+$payment.session_id = $start.session_id
+$payment.seq = 2
+$payment.amount = 500
+$payment.ts = $payment.received_at = '2026-12-10T23:20:00+06:00'
+$first = Send-NightEvent $payment
+$first | ConvertTo-Json -Depth 10
+
+$payment.received_at = '2026-12-10T23:20:10+06:00'
+$retry = Send-NightEvent $payment
+($first | ConvertTo-Json -Depth 10 -Compress) -ceq ($retry | ConvertTo-Json -Depth 10 -Compress)
+```
+
+Expect an `ACK` for the start, then a `DECLINE` with both matched IDs
+(`review`, `block`), only `CARD_TESTING` in `reason_codes`, and `balance_after`
+of 80000. The last line should print `True`. To check a conflicting retry, change
+`$payment.amount` to 501 and send it again with the same sequence. Expect HTTP
+409 and `PAYLOAD_MISMATCH`.

@@ -58,6 +58,64 @@ class Grader:
                 dim = "Ledger" if key == "balance_after" and group == "Rule engine" else group
                 self.check(dim, label + " " + key, actual.get(key), value)
 
+    def clarified_rules_and_retries(self, events):
+        opening = deepcopy(events[0])
+        sid = opening["session_id"] + "-retry"
+        opening["session_id"] = sid
+        ruleset = opening["config"]["rules"]
+        ruleset["rules"] = []
+        ack = ROWS[0]["body"]
+        self.response("Rule engine", "retry night start", self.post(opening), 200, ack)
+
+        # Input order differs from evaluation order. Two rules share each winning decision.
+        rules = [
+            ("card", 4, 500, "decline it as card testing, and don't check any further rules"),
+            ("review", 1, 1, "hold it as mule activity, and keep checking the rest"),
+            ("allow", 3, 1, "approve it with no fraud reason, and keep checking the rest"),
+            ("ato", 2, 500, "decline it as an account takeover, and keep checking the rest"),
+            ("scam", 5, 1, "hold it as a social engineering scam, and keep checking the rest"),
+        ]
+        update = dict(events[4], session_id=sid, seq=2, rules=dict(ruleset, rules=[
+            dict(id=name, priority=priority, enabled=True,
+                 text=f"If the amount is at least {threshold} Taka, {outcome}.")
+            for name, priority, threshold, outcome in rules
+        ]))
+        small = dict(events[5], session_id=sid, seq=3, amount=100)
+        retry = dict(small, received_at="2026-12-10T23:20:08+06:00")
+        with ThreadPoolExecutor(2) as pool:
+            first = pool.submit(self.post, small)
+            second = pool.submit(self.post, retry)
+            time.sleep(.04)  # Deliver both copies before the preceding rules update.
+            self.response("Rule engine", "install mixed rules", self.post(update), 200, ack)
+            original = first.result()
+            self.check("Idempotency", "overlapping retimed copy", second.result(), original)
+        balance = opening["config"]["accounts"][0]["balance"]
+        self.response("Rule engine", "hold wins over approve", original, 200, {
+            "decision": "HOLD", "matched_rules": ["review", "allow", "scam"],
+            "reason_codes": ["MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM"], "actions": [],
+            "balance_after": balance - 100,
+        })
+        if original[0] == 200 and isinstance(original[1], dict) and original[1].get("decision") in ("HOLD", "APPROVE"):
+            balance -= 100
+        next_stamp = "2026-12-10T23:21:00+06:00"
+        large = dict(small, seq=4, amount=500, ts=next_stamp, received_at=next_stamp)
+        self.response("Rule engine", "decline wins and stops", self.post(large), 200, {
+            "decision": "DECLINE", "matched_rules": ["review", "ato", "allow", "card"],
+            "reason_codes": ["ACCOUNT_TAKEOVER", "CARD_TESTING"], "actions": [],
+            "balance_after": balance,
+        })
+        later = dict(events[6], session_id=sid, seq=5, type="RULES_UPDATE", rules=ruleset)
+        self.response("Rule engine", "clear mixed rules", self.post(later), 200, ack)
+        replay = dict(retry, received_at="2026-12-10T23:30:05+06:00")
+        self.check("Idempotency", "retimed copy after rules changed", self.post(replay), original)
+        changed = dict(replay, counterparty=dict(replay["counterparty"], name="Different payee"))
+        self.response("Idempotency", "retimed copy with changed payee", self.post(changed),
+                      409, {"error": "PAYLOAD_MISMATCH"})
+        end_stamp = "2026-12-11T03:59:59+06:00"
+        self.response("Rule engine", "retry night end",
+                      self.post(dict(events[6], session_id=sid, seq=6, ts=end_stamp, received_at=end_stamp)),
+                      200, ack)
+
     def run(self):
         with urlopen(self.url + "/health", timeout=90) as r:
             if json.load(r) != {"status": "ok"}:
@@ -83,6 +141,7 @@ class Grader:
         self.response("Idempotency", "conflicting copy", self.post(dict(events[5], amount=1)),
                       409, {"error": "PAYLOAD_MISMATCH"})
         practice(6)
+        self.clarified_rules_and_retries(events)
 
         start = deepcopy(events[0])
         start["session_id"] = sid + "-rush"
@@ -160,7 +219,7 @@ class Grader:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", help="HTTPS or local base URL")
-    parser.add_argument("--extended", action="store_true", help="also score 14 additional specification-based nights")
+    parser.add_argument("--extended", action="store_true", help="also score additional specification-based nights")
     args = parser.parse_args()
     server = None
     if not args.url:

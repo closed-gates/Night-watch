@@ -97,6 +97,14 @@ def run(grader):
          card(700), {"f.card_max_120m": 700}, True),
         ("prior card maximum", "the largest amount among earlier card payments of the same card in the 30 minutes before this event, excluding this payment, is missing or null",
          card(700), {"f.card_max_30m": None}, True),
+        ("foreign card merchant", 'the merchant country is none of these: "BD", "IN"',
+         dict(card(80), merchant=dict(CARD["merchant"], country="JP")), {}, True),
+        ("missing merchant country", 'the merchant country is none of these: "BD", "IN"',
+         payment(80), {}, False),
+        ("no earlier bills", "the number of earlier bill payments from the same account in the 20 minutes before this event is equal to 0",
+         payment(80), {"f.bills_20m": 0}, True),
+        ("empty memo substring", 'the memo contains any of these, ignoring case: ""',
+         payment(80, memo=""), {}, True),
     ]
     for label, condition, event, facts, match in cases:
         n = TestNight(grader, label)

@@ -1,4 +1,5 @@
 """Member B: compile the contest's small English rule language and evaluate it."""
+import json
 import re
 import unicodedata
 from typing import Any
@@ -8,7 +9,26 @@ from shared import CompilationFailed, Event, ReadFact, RuleProgram, RuleResult
 
 # Patterns link desk wording to the rule language's fact keywords. Unrecognized
 # conditions fail compilation rather than silently weakening a rule.
+_QUOTED = r'"(?:[^"\\]|\\.)*"'
+_SEPARATOR = r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
+_STRING_LIST = (rf"(?:these(?: values)?\s*:\s*)?({_QUOTED}(?:{_SEPARATOR}{_QUOTED})*"
+                r"|an empty list of values(?:,\s*which is (?:always|never) true)?)")
+_COUNTRY = r"(?:the )?merchant(?:'s|’s)? country is "
+_BILLS = (r"(?:the )?(?:number|count) of (?:earlier |prior )?bill payments? "
+          r"(?:from|of|on) (?:the |this )?(?:same )?account in the (\d+) minutes? before this (?:event|one) ")
 _LEAVES = [
+    (_COUNTRY + r"one of " + _STRING_LIST, "event.merchant.country", "in_strings", 1),
+    (_COUNTRY + r"(?:none of|not one of) " + _STRING_LIST, "event.merchant.country", "not_in_strings", 1),
+    *[(_BILLS + comparison, "f.bills_{N}m", op, (1, 2)) for comparison, op in (
+        (r"(?:is (?:equal to )?|equals? )([+-]?\d+)", "eq"),
+        (r"is (?:not equal to|something other than) ([+-]?\d+)", "neq"),
+        (r"is (?:at least|no less than) ([+-]?\d+)", "gte"),
+        (r"is ([+-]?\d+) or more", "gte"),
+        (r"is (?:at most|no more than) ([+-]?\d+)", "lte"),
+        (r"is ([+-]?\d+) or less", "lte"),
+        (r"is more than ([+-]?\d+)", "gt"),
+        (r"is less than ([+-]?\d+)", "lt"),
+    )],
     (r"(?:the )?amount\s+(?:is\s+)?([+-]?\d+)\s*(?:taka\s+)?or more", "event.amount", "gte", 1),
     (r"(?:the )?amount\s+(?:is\s+)?([+-]?\d+)\s*(?:taka\s+)?or less", "event.amount", "lte", 1),
     (r"(?:the )?amount\s+(?:is\s+)?(?:not equal to|different from)\s+([+-]?\d+)\s*(?:taka|tk)?", "event.amount", "neq", 1),
@@ -45,6 +65,7 @@ _LEAVES = [
     (r"(?:there (?:were|have been) )?(?:at least )?(\d+) (?:earlier )?outgoing payments? .*? in the (?:last|past) (\d+) minutes?", "f.out_count_{N}m", "gte12", (2, 1)),
     (r"(?:the )?customer (?:has )?(?:at least )?(\d+) failed logins? in the (\d+) minutes? before this event", "f.failed_logins_{N}m", "gte12", (2, 1)),
     (r"(?:the )?customer (?:has )?(?:at least )?(\d+) outgoing payments? in the (\d+) minutes? before this (?:one|event)", "f.out_count_{N}m", "gte12", (2, 1)),
+    (r"whether (?:the )?payee is new equals the number ([+-]?\d+)", "counterparty.is_new", "eqnumber", 1),
     (r"(?:a )?new beneficiary", "counterparty.is_new", "eqtrue", None),
     (r"beneficiar(?:y|ies) (?:is|are) new", "counterparty.is_new", "eqtrue", None),
     (r"(?:a )?payee (?:that|who|which) (?:the customer )?(?:has )?never (?:paid|sent money) to before", "counterparty.is_new", "eqtrue", None),
@@ -58,9 +79,9 @@ _LEAVES = [
     (r"(?:the )?rail is (?:exactly )?([\"'])(.+?)\1", "event.rail", "eqstr", 2),
     (r"(?:the )?rail is not (?:exactly )?([\"'])(.+?)\1", "event.rail", "neqstr", 2),
     (r"(?:the )?segment is (?:exactly )?([\"'])(.+?)\1", "event.customer.segment", "eqstr", 2),
-    (r"(?:the )?merchant(?:'s)? category is (?:exactly )?([\"'])(.+?)\1", "event.merchant.category", "eqstr", 2),
+    (r"(?:the )?merchant(?:'s)? category is (?:exactly|equal to) ([\"'])(.+?)\1", "event.merchant.category", "eqstr", 2),
     (r"(?:the )?event (?:has )?memo (?:contains|includes) (?:any of )?([\"'])(.+?)\1", "event.memo", "contains_any", 2),
-    (r"(?:the )?(?:event )?memo (?:contains|includes) any of ((?:\"[^\"\n]*\"|'[^'\n]*')(?:\s*(?:,|or|and)\s*(?:\"[^\"\n]*\"|'[^'\n]*'))*)", "event.memo", "contains_any_list", 1),
+    (r"(?:the )?(?:event )?memo (?:contains|includes) any of (?:these,?\s*ignoring case:\s*)?((?:\"[^\"\n]*\"|'[^'\n]*')(?:\s*(?:,|or|and)\s*(?:\"[^\"\n]*\"|'[^'\n]*'))*)", "event.memo", "contains_any_list", 1),
     (r"(?:the )?available balance is (?:at least|no less than) ([+-]?\d+)", "account.balance", "gte", 1),
     (r"(?:the )?available balance is (?:less than|below) ([+-]?\d+)", "account.balance", "lt", 1),
     (r"(?:the )?event (?:is )?(successful|unsuccessful)", "event.success", "eqsuccess", 1),
@@ -86,9 +107,11 @@ _LEAVES = [
     (r"(?:the )?(?:customer's|customer’s) home (?:city|district) matches? (?:the )?(?:event )?(?:location|geo)", "txn.geo_is_home", "eqtrue", None),
     (r"(?:the )?(?:event )?(?:location|geo) (?:is|matches?) (?:the )?(?:customer's|customer’s) home (?:city|district)", "txn.geo_is_home", "eqtrue", None),
     (r"(?:the )?(?:event )?(?:location|geo) does not match (?:the )?(?:customer's|customer’s) home (?:city|district)", "txn.geo_is_home", "eqfalse", None),
+    (r"(?:the )?hour on the Dhaka clock is one of these:\s*((?:\d+\s*(?:,|or|and)\s*)*\d+)", "txn.hour", "in_numbers", 1),
     (r"(?:the )?(?:Dhaka )?clock hour (?:is|equals?) (\d{1,2})", "txn.hour", "eq", 1),
     (r"(?:the )?transaction happened at (\d{1,2}) o'clock in Dhaka", "txn.hour", "eq", 1),
     (r"(?:the )?(?:customer's|customer’s) device was changed (\d+) minutes? ago or less", "f.mins_since_device_change", "lte", 1),
+    (r"(?:the )?number of whole minutes since this customer last changed device is missing or null", "f.mins_since_device_change", "is_missing", None),
     (r"(?:failed logins?|unsuccessful logins?) in the last (\d+) minutes? (?:is|are) (\d+) or more", "f.failed_logins_{N}m", "gte2", (1, 2)),
     (r"(?:failed logins?|unsuccessful logins?) in the last (\d+) minutes? (?:is|are) (\d+)", "f.failed_logins_{N}m", "eq2", (1, 2)),
     (r"(?:the )?(?:customer )?(\d+) or more card payments? .*? in the (\d+) minutes? before this event", "f.card_count_{N}m", "gte12", (2, 1)),
@@ -96,6 +119,8 @@ _LEAVES = [
     (r"(?:the )?(?:payee|counterparty) was first paid (\d+) days? ago", "counterparty.first_seen_days", "eq", 1),
     (r"(?:the )?(?:customer )?added this (?:payee|beneficiary) (\d+) minutes? ago or less", "counterparty.mins_since_beneficiary_add", "lte", 1),
     (r"(?:the )?largest earlier transfer in the last (\d+) minutes? (?:is|was) ([+-]?\d+)", "f.tr_max_{N}m", "gte2", (1, 2)),
+    (r"(?:the )?largest amount among card payments of the same card in the 120 minutes before this event, including this payment, is at least ([+-]?\d+)(?: taka| tk)?", "f.card_max_120m", "gte", 1),
+    (r"(?:the )?largest amount among earlier card payments of the same card in the 30 minutes before this event, excluding this payment, is missing or null", "f.card_max_30m", "is_missing", None),
 ]
 
 _EVENT_TYPES = {
@@ -159,10 +184,7 @@ def _leaf_matches(text: str) -> list[tuple[int, int, dict[str, Any]]]:
                 window, count = match.group(capture[0]), match.group(capture[1])
                 window_number = int(window)
                 fact_name = fact.replace("{N}", str(window_number))
-                if op.startswith("gte"):
-                    operator, value = "gte", int(count)
-                else:
-                    operator, value = "eq", int(count)
+                operator, value = op.rstrip("12"), int(count)
             elif op == "is_missing":
                 fact_name, operator, value = fact, "is_missing", None
             elif capture is None:
@@ -171,6 +193,8 @@ def _leaf_matches(text: str) -> list[tuple[int, int, dict[str, Any]]]:
                     value = False
             elif op in {"gte", "gt", "lte", "lt", "eq", "neq"}:
                 fact_name, operator, value = fact, op, int(match.group(capture))
+            elif op == "eqnumber":
+                fact_name, operator, value = fact, "eq", int(match.group(capture))
             elif op == "eqtrue":
                 fact_name, operator, value = fact, "eq", True
             elif op == "eqfalse":
@@ -179,6 +203,12 @@ def _leaf_matches(text: str) -> list[tuple[int, int, dict[str, Any]]]:
                 fact_name, operator = fact, op
                 value = re.findall(r"NPSB|BEFTN|RTGS|INTERNAL", match.group(capture), re.I)
                 value = [item.upper() for item in value]
+            elif op == "in_numbers":
+                fact_name, operator = fact, "in"
+                value = [int(item) for item in re.findall(r"[+-]?\d+", match.group(capture))]
+            elif op in {"in_strings", "not_in_strings"}:
+                fact_name, operator = fact, op.removesuffix("_strings")
+                value = [json.loads(item) for item in re.findall(_QUOTED, match.group(capture))]
             elif op == "contains_any_list":
                 fact_name, operator = fact, "contains_any"
                 value = re.findall(r"[\"'](.*?)[\"']", match.group(capture))
@@ -214,8 +244,14 @@ def _condition(text: str) -> tuple[dict[str, Any], set[str]]:
     whole_negation = re.search(r"\bnot (?:the case that|true that)\b", text, re.I)
     if whole_negation:
         text = text[whole_negation.end():]
+    if re.search(r"\ball of an empty list of conditions are met, which is always true\b", text, re.I):
+        tree, read_set = {"all": []}, set()
+        return ({"not": tree} if whole_negation else tree), read_set
     leaves = _leaf_matches(text)
     if not leaves:
+        if re.search(r"\bone of an empty list of values, which is never true\b", text, re.I):
+            tree = {"any": []}
+            return ({"not": tree} if whole_negation else tree), set()
         raise CompilationFailed("rule condition has no supported facts")
     # Parse the desk's explicit parentheses and verbal groups with normal
     # AND-before-OR precedence. Words between known fact phrases are prose.
@@ -368,7 +404,8 @@ class RuleEngine:
     def evaluate(self, program: RuleProgram, event: Event, read_fact: ReadFact) -> RuleResult:
         matched, reasons = [], []
         default = program.executable["default"]
-        decision = default["decision"]
+        decision = None
+        severity = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
         freeze = False
 
         def matches(condition: dict[str, Any]) -> bool:
@@ -385,10 +422,18 @@ class RuleEngine:
         for rule in program.executable["rules"]:
             if matches(rule["when"]):
                 matched.append(rule["id"])
-                reasons.append(rule["reason"])
-                # A continuing match sets the current decision; a later match may replace it.
-                decision = rule["decision"]
+                candidate = rule["decision"]
+                if decision is None or severity[candidate] > severity[decision]:
+                    decision = rule["decision"]
+                    reasons = [rule["reason"]]
+                elif candidate == decision:
+                    reasons.append(rule["reason"])
                 freeze = freeze or rule["freeze"]
                 if rule["stop"]:
                     break
-        return RuleResult(decision, tuple(reasons or [default["reason"]]), tuple(matched), freeze and decision == "DECLINE")
+        return RuleResult(
+            decision or default["decision"],
+            tuple(reasons or [default["reason"]]),
+            tuple(matched),
+            freeze and decision == "DECLINE",
+        )
