@@ -136,7 +136,8 @@ class Bank:
         if facts:
             explanation += " Facts: " + ", ".join(f"{key}={val}" for key, val in sorted(facts.items()))
         return Reply(200, {
-            "decision": result.decision, "reason_codes": list(result.reasons),
+            "decision": result.decision,
+            "reason_codes": [code for code in result.reasons if code != "NONE"] or ["NONE"],
             "matched_rules": list(result.matched), "actions": actions,
             "balance_after": night.balances[source], "facts": facts, "explanation": explanation,
         })
