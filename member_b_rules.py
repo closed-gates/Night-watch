@@ -4,12 +4,15 @@ import re
 import unicodedata
 from typing import Any
 
+from member_b_history import catalogue_key, history_leaves
+from member_c_facts import OUT
 from shared import CompilationFailed, Event, ReadFact, RuleProgram, RuleResult
 
 
 # Patterns link desk wording to the rule language's fact keywords. Unrecognized
 # conditions fail compilation rather than silently weakening a rule.
 _QUOTED = r'"(?:[^"\\]|\\.)*"'
+_LITERAL = re.compile(_QUOTED + r"|(?<!\w)'(?:[^'\\]|\\.)*'(?!\w)")
 _SEPARATOR = r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or)\s+)"
 _STRING_LIST = (rf"(?:these(?: values)?\s*:\s*)?({_QUOTED}(?:{_SEPARATOR}{_QUOTED})*"
                 r"|an empty list of values(?:,\s*which is (?:always|never) true)?)")
@@ -66,6 +69,7 @@ _LEAVES = [
     (r"(?:the )?customer (?:has )?(?:at least )?(\d+) failed logins? in the (\d+) minutes? before this event", "f.failed_logins_{N}m", "gte12", (2, 1)),
     (r"(?:the )?customer (?:has )?(?:at least )?(\d+) outgoing payments? in the (\d+) minutes? before this (?:one|event)", "f.out_count_{N}m", "gte12", (2, 1)),
     (r"whether (?:the )?payee is new equals the number ([+-]?\d+)", "counterparty.is_new", "eqnumber", 1),
+    (r"(?:whether )?(?:the )?payee is new (?:is not equal to|is something other than|does not equal) (?:the number )?([+-]?\d+)", "counterparty.is_new", "neq", 1),
     (r"(?:a )?new beneficiary", "counterparty.is_new", "eqtrue", None),
     (r"beneficiar(?:y|ies) (?:is|are) new", "counterparty.is_new", "eqtrue", None),
     (r"(?:a )?payee (?:that|who|which) (?:the customer )?(?:has )?never (?:paid|sent money) to before", "counterparty.is_new", "eqtrue", None),
@@ -79,7 +83,7 @@ _LEAVES = [
     (r"(?:the )?rail is (?:exactly )?([\"'])(.+?)\1", "event.rail", "eqstr", 2),
     (r"(?:the )?rail is not (?:exactly )?([\"'])(.+?)\1", "event.rail", "neqstr", 2),
     (r"(?:the )?segment is (?:exactly )?([\"'])(.+?)\1", "event.customer.segment", "eqstr", 2),
-    (r"(?:the )?merchant(?:'s)? category is (?:exactly|equal to) ([\"'])(.+?)\1", "event.merchant.category", "eqstr", 2),
+    (r"(?:the )?merchant(?:'s|’s)? category (?:is(?: exactly| equal to)?|equals) ([\"'])(.+?)\1", "event.merchant.category", "eqstr", 2),
     (r"(?:the )?event (?:has )?memo (?:contains|includes) (?:any of )?([\"'])(.+?)\1", "event.memo", "contains_any", 2),
     (r"(?:the )?(?:event )?memo (?:contains|includes) any of (?:these,?\s*ignoring case:\s*)?((?:\"[^\"\n]*\"|'[^'\n]*')(?:\s*(?:,|or|and)\s*(?:\"[^\"\n]*\"|'[^'\n]*'))*)", "event.memo", "contains_any_list", 1),
     (r"(?:the )?available balance is (?:at least|no less than) ([+-]?\d+)", "account.balance", "gte", 1),
@@ -96,7 +100,8 @@ _LEAVES = [
     (r"(?:the )?merchant country is missing", "event.merchant.country", "is_missing", None),
     (r"(?:the )?merchant category is missing", "event.merchant.category", "is_missing", None),
     (r"(?:the )?number of (?:failed|unsuccessful) logins? in the (20|30|45|60) minutes? before this event (?:is|equals?) (\d+)", "f.failed_logins_{N}m", "eq12", (1, 2)),
-    (r"(?:the )?last (?:transfer|outgoing) memo (?:contains|includes) (?:any of )?([\"'])(.+?)\1", "f.last_memo", "contains_any", 2),
+    (r"(?:the )?last transfer memo (?:contains|includes) (?:any of )?([\"'])(.+?)\1", "f.last_memo", "contains_any", 2),
+    (r"(?:the )?last outgoing memo (?:contains|includes) (?:any of )?([\"'])(.+?)\1", "f.last_out_memo", "contains_any", 2),
     (r"(?:the )?minutes? since (?:the )?(?:latest )?sim swap (?:is|are|equals?) (\d+)", "f.mins_since_sim_swap", "eq", 1),
     (r"(?:the )?minutes? since (?:the )?last failed login (?:is|are|equals?) (\d+)", "f.mins_since_fail", "eq", 1),
     (r"(?:the )?minutes? since (?:the )?last successful login (?:is|are|equals?) (\d+)", "f.mins_since_login", "eq", 1),
@@ -118,7 +123,7 @@ _LEAVES = [
     (r"(?:the )?(?:account|customer) (\d+) or more (?:outgoing )?transactions? .*? in the (\d+) minutes? before this event", "f.out_count_{N}m", "gte12", (2, 1)),
     (r"(?:the )?(?:payee|counterparty) was first paid (\d+) days? ago", "counterparty.first_seen_days", "eq", 1),
     (r"(?:the )?(?:customer )?added this (?:payee|beneficiary) (\d+) minutes? ago or less", "counterparty.mins_since_beneficiary_add", "lte", 1),
-    (r"(?:the )?largest earlier transfer in the last (\d+) minutes? (?:is|was) ([+-]?\d+)", "f.tr_max_{N}m", "gte2", (1, 2)),
+    (r"(?:the )?largest earlier transfer in the last (\d+) minutes? (?:is|was) ([+-]?\d+)", "f.tr_max_{N}m", "eq", (1, 2)),
     (r"(?:the )?largest amount among card payments of the same card in the 120 minutes before this event, including this payment, is at least ([+-]?\d+)(?: taka| tk)?", "f.card_max_120m", "gte", 1),
     (r"(?:the )?largest amount among earlier card payments of the same card in the 30 minutes before this event, excluding this payment, is missing or null", "f.card_max_30m", "is_missing", None),
 ]
@@ -143,12 +148,8 @@ def _get_path(value: Any, path: str) -> Any:
     return value
 
 
-def _strict_equal(left: Any, right: Any) -> bool:
-    if isinstance(left, bool) != isinstance(right, bool):
-        return False
-    if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
-        return left == right
-    return type(left) is type(right) and left == right
+def _same_type(left: Any, right: Any) -> bool:
+    return type(left) is type(right) or (type(left) in (int, float) and type(right) in (int, float))
 
 
 def _compare(actual: Any, op: str, expected: Any) -> bool:
@@ -157,8 +158,7 @@ def _compare(actual: Any, op: str, expected: Any) -> bool:
     if actual is None:
         return False
     if op in {"eq", "neq"}:
-        same = _strict_equal(actual, expected)
-        return same if op == "eq" else not same
+        return _same_type(actual, expected) and (actual == expected if op == "eq" else actual != expected)
     if op in {"gt", "gte", "lt", "lte"}:
         if not (isinstance(actual, int) and not isinstance(actual, bool) and isinstance(expected, int) and not isinstance(expected, bool)):
             return False
@@ -166,7 +166,7 @@ def _compare(actual: Any, op: str, expected: Any) -> bool:
     if op in {"in", "not_in"}:
         if not isinstance(expected, list):
             return False
-        found = any(_strict_equal(actual, value) for value in expected)
+        found = any(_same_type(actual, value) and actual == value for value in expected)
         return found if op == "in" else not found
     if op == "contains_any":
         if not isinstance(actual, str) or not isinstance(expected, list) or not all(isinstance(x, str) for x in expected):
@@ -176,14 +176,23 @@ def _compare(actual: Any, op: str, expected: Any) -> bool:
     return False
 
 
+_WINDOW_MEANINGS = {
+    "f.failed_logins_{N}m": (("LOGIN",), "customer.id", "count", "failed"),
+    "f.out_count_{N}m": (OUT, "account_id", "count", None),
+    "f.bills_{N}m": (("BILL_PAY",), "account_id", "count", None),
+    "f.card_count_{N}m": (("CARD_TXN",), "card_id", "count", None),
+    "f.tr_max_{N}m": (("TRANSFER",), "account_id", "max", None),
+}
+
+
 def _leaf_matches(text: str) -> list[tuple[int, int, dict[str, Any]]]:
-    found = []
+    found = history_leaves(text)
     for pattern, fact, op, capture in _LEAVES:
         for match in re.finditer(pattern, text, re.I | re.S):
             if isinstance(capture, tuple):
                 window, count = match.group(capture[0]), match.group(capture[1])
-                window_number = int(window)
-                fact_name = fact.replace("{N}", str(window_number))
+                types, key, aggregate, restriction = _WINDOW_MEANINGS[fact]
+                fact_name = catalogue_key(types, key, int(window), aggregate, restriction=restriction)
                 operator, value = op.rstrip("12"), int(count)
             elif op == "is_missing":
                 fact_name, operator, value = fact, "is_missing", None
@@ -240,18 +249,15 @@ def _leaf_matches(text: str) -> list[tuple[int, int, dict[str, Any]]]:
     return result
 
 
-def _condition(text: str) -> tuple[dict[str, Any], set[str]]:
-    whole_negation = re.search(r"\bnot (?:the case that|true that)\b", text, re.I)
-    if whole_negation:
-        text = text[whole_negation.end():]
-    if re.search(r"\ball of an empty list of conditions are met, which is always true\b", text, re.I):
-        tree, read_set = {"all": []}, set()
-        return ({"not": tree} if whole_negation else tree), read_set
+def _condition(text: str, literals: dict[str, str]) -> tuple[dict[str, Any], set[str]]:
     leaves = _leaf_matches(text)
+    for empty, node in [(r"all of an empty list of conditions are met, which is always true", {"all": []}),
+                        (r"one of an empty list of values, which is never true", {"any": []})]:
+        for m in re.finditer(empty, text, re.I):
+            if not any(start <= m.start() < end for start, end, _ in leaves):
+                leaves.append((m.start(), m.end(), node))
+    leaves.sort(key=lambda item: item[0])
     if not leaves:
-        if re.search(r"\bone of an empty list of values, which is never true\b", text, re.I):
-            tree = {"any": []}
-            return ({"not": tree} if whole_negation else tree), set()
         raise CompilationFailed("rule condition has no supported facts")
     # Parse the desk's explicit parentheses and verbal groups with normal
     # AND-before-OR precedence. Words between known fact phrases are prose.
@@ -262,23 +268,16 @@ def _condition(text: str) -> tuple[dict[str, Any], set[str]]:
         pieces.append(f" LEAF{index} ")
         cursor = end
     pieces.append(text[cursor:])
-    tokens = re.findall(r"\(|\)|\b(?:and|or|not|either)\b|LEAF\d+", " ".join(pieces), re.I)
+    prose = re.sub(r"\bon top of both of those\b", "", " ".join(pieces), flags=re.I)
+    tokens = re.findall(r"\(|\)|\b(?:and|or|not|either|both)\b|LEAF\d+", prose, re.I)
     tokens = [token.upper() if token.upper().startswith("LEAF") else token.lower() for token in tokens]
-    grouped, waiting_for_or, close_after = [], False, False
-    for token in tokens:
-        if token == "either":
-            grouped.append("(")
-            waiting_for_or = True
-        elif token == "or" and waiting_for_or:
-            grouped.append(token)
-            waiting_for_or, close_after = False, True
-        else:
-            grouped.append(token)
-            if close_after and (token.startswith("LEAF") or token == ")"):
-                grouped.append(")")
-                close_after = False
-    tokens = grouped
     nodes = {f"LEAF{i}": item[2] for i, item in enumerate(leaves)}
+    for node in nodes.values():
+        value = node.get("value")
+        if isinstance(value, list):
+            node["value"] = [literals.get(item, item) for item in value]
+        elif isinstance(value, str):
+            node["value"] = literals.get(value, value)
     position = 0
 
     def parse_atom(depth: int = 0) -> dict[str, Any]:
@@ -288,6 +287,14 @@ def _condition(text: str) -> tuple[dict[str, Any], set[str]]:
         if position >= len(tokens):
             raise CompilationFailed("incomplete condition")
         token = tokens[position]
+        if token in ("either", "both"):
+            position += 1
+            left = parse_atom(depth + 1)
+            connector = "or" if token == "either" else "and"
+            if position >= len(tokens) or tokens[position] != connector:
+                raise CompilationFailed("incomplete spoken group")
+            position += 1
+            return {"any" if token == "either" else "all": [left, parse_atom(depth + 1)]}
         if token == "not":
             position += 1
             return {"not": parse_atom(depth + 1)}
@@ -320,15 +327,15 @@ def _condition(text: str) -> tuple[dict[str, Any], set[str]]:
         return items[0] if len(items) == 1 else {"any": items}
 
     # No explicit connector between leaves means spoken conjunction.
-    for i in range(len(tokens) - 1):
-        if tokens[i].startswith("LEAF") and (tokens[i + 1].startswith("LEAF") or tokens[i + 1] == "("):
+    for i in range(len(tokens) - 2, -1, -1):
+        if (tokens[i].startswith("LEAF") or tokens[i] == ")") and (
+            tokens[i+1].startswith("LEAF") or tokens[i+1] in ("(", "not", "both", "either")
+        ):
             tokens.insert(i + 1, "and")
     tree = parse_or()
     if position != len(tokens):
         raise CompilationFailed("invalid condition grouping")
-    if whole_negation:
-        tree = {"not": tree}
-    read_set = {leaf["fact"] for leaf in nodes.values() if not leaf["fact"].startswith("event.")}
+    read_set = {leaf["fact"] for leaf in nodes.values() if leaf.get("fact") and not leaf["fact"].startswith("event.")}
     return tree, read_set
 
 
@@ -370,8 +377,16 @@ class RuleEngine:
             for raw in ruleset["rules"]:
                 if not raw["enabled"]:
                     continue
-                text = _normalize_text(raw["text"])
-                condition, reads = _condition(_condition_text(text))
+                literals = {}
+
+                def protect(match):
+                    token = f"__literal_{len(literals)}__"
+                    quoted = match.group()
+                    literals[token] = json.loads(quoted) if quoted.startswith('"') else quoted[1:-1]
+                    return f'"{token}"'
+
+                text = _normalize_text(_LITERAL.sub(protect, raw["text"]))
+                condition, reads = _condition(_condition_text(text), literals)
                 read_set.update(reads)
                 decision_match = re.search(r"\b(approve|hold|decline)\b", text, re.I)
                 if not decision_match:
@@ -416,6 +431,8 @@ class RuleEngine:
             if "not" in condition:
                 return not matches(condition["not"])
             fact = condition["fact"]
+            if fact is None:
+                return _compare(None, condition["op"], condition["value"])
             actual = _get_path(event, fact[6:]) if fact.startswith("event.") else read_fact(fact)
             return _compare(actual, condition["op"], condition["value"])
 
