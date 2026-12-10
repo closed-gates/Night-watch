@@ -58,6 +58,13 @@ class Night:
     balances: dict[str, int] = field(default_factory=dict)
     history: list[Event] = field(default_factory=list)
     program: RuleProgram | None = None
+    fallback: RuleResult = field(default_factory=lambda: RuleResult("APPROVE", ("NONE",), (), False))
+    hold_capacity: int = 0
+    holds_by_hour: dict[str, int] = field(default_factory=dict)
+    open_holds: set[int] = field(default_factory=set)
+    frozen: set[str] = field(default_factory=set)
+    fraud_payees: set[str] = field(default_factory=set)
+    transfers_and_holds: dict[int, Event] = field(default_factory=dict)
 
 
 class OrderedBank(Protocol):
