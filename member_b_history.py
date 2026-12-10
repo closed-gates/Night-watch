@@ -20,7 +20,7 @@ _EVENT_WORDS = {
     "LOGIN": r"log[ -]?ins?|logg(?:ed|ing) in|log in",
     "TRANSFER": r"transfers?|transferred|transferring",
     "MFS_CASHOUT": r"(?:mfs |mobile financial services? )?cash[ -]?outs?",
-    "CARD_TXN": r"card (?:payments?|purchases?|transactions?|charges?)",
+    "CARD_TXN": r"card (?:payments?|purchases?|transactions?|charges?)|payments? on (?:the )?(?:same|this) card",
     "BILL_PAY": r"bill (?:payments?|pays?)|bills? paid",
     "PASSWORD_RESET": r"password resets?|reset (?:the |their |a )?password",
     "SIM_SWAP": r"sim swaps?|sim (?:was )?swapped",

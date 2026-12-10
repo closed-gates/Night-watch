@@ -60,6 +60,45 @@ def catalogue_examples():
 
 
 class MemberBLanguage(unittest.TestCase):
+    def test_small_card_count_and_rule_threshold_are_distinct(self):
+        text = ("If the number of earlier payments on the same card for 100 Taka or less "
+                "in the prior 10 minutes is at least 1, hold it as mule activity and "
+                "keep checking the rest.")
+        engine = RuleEngine()
+        program = engine.compile(ruleset(text))
+
+        self.assertEqual(program.read_set, frozenset({"f.small_card_10m"}))
+        self.assertEqual(program.executable["rules"][0]["when"], {
+            "fact": "f.small_card_10m", "op": "gte", "value": 1,
+        })
+        self.assertFalse(program.executable["rules"][0]["stop"])
+
+        for count, expected in [(0, "APPROVE"), (1, "HOLD")]:
+            with self.subTest(count=count):
+                result = engine.evaluate(program, event(), lambda name: count)
+                self.assertEqual(result.decision, expected)
+                self.assertEqual(result.reasons, ("MULE_ACTIVITY",) if count else ("NONE",))
+                self.assertEqual(result.freeze_requested, False)
+
+        continuing = engine.compile(ruleset(
+            text,
+            "If the amount is at least 1 Taka, approve it as no fraud reason, and keep checking the rest.",
+        ))
+        result = engine.evaluate(continuing, event(), lambda name: 1)
+        self.assertEqual(result.decision, "HOLD")
+        self.assertEqual(result.matched, ("R-1", "R-2"))
+
+        with make_server(("127.0.0.1", 0), EventDelivery(Bank(RuleEngine()))) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                night = TestNight(Grader(f"http://127.0.0.1:{server.server_port}"), "small-card")
+                status, body = night.send(
+                    2, dict(type="RULES_UPDATE", rules=dict(night.ruleset, rules=[rule(text)])),
+                )
+                self.assertEqual((status, body.get("decision")), (200, "ACK"), body)
+            finally:
+                server.shutdown()
+
     def test_all_history_keywords_over_http(self):
         examples = dict(catalogue_examples())
         self.assertEqual(set(examples), set(FEATURES))
