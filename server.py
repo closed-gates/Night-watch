@@ -13,6 +13,10 @@ class NightWatchServer(ThreadingHTTPServer):
     request_queue_size = 64
 
 
+def reject_nonfinite_constant(token: str):
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
 def make_server(address: tuple[str, int], delivery: Delivery) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def send_reply(self, reply: Reply) -> None:
@@ -37,7 +41,7 @@ def make_server(address: tuple[str, int], delivery: Delivery) -> ThreadingHTTPSe
                 length = int(self.headers.get("Content-Length", "0"))
                 if length <= 0:
                     raise ValueError
-                payload = json.loads(self.rfile.read(length))
+                payload = json.loads(self.rfile.read(length), parse_constant=reject_nonfinite_constant)
                 if not isinstance(payload, dict):
                     raise ValueError
             except (ValueError, UnicodeError):
