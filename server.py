@@ -9,6 +9,10 @@ from member_c_banking import Bank
 from shared import Delivery, Reply
 
 
+class NightWatchServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 def make_server(address: tuple[str, int], delivery: Delivery) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def send_reply(self, reply: Reply) -> None:
@@ -45,7 +49,7 @@ def make_server(address: tuple[str, int], delivery: Delivery) -> ThreadingHTTPSe
                 reply = Reply(501, {"error": "NOT_IMPLEMENTED"})
             self.send_reply(reply)
 
-    return ThreadingHTTPServer(address, Handler)
+    return NightWatchServer(address, Handler)
 
 
 if __name__ == "__main__":

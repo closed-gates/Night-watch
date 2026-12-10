@@ -9,6 +9,8 @@ from shared import CompilationFailed, Event, ReadFact, RuleProgram, RuleResult
 # Patterns link desk wording to the rule language's fact keywords. Unrecognized
 # conditions fail compilation rather than silently weakening a rule.
 _LEAVES = [
+    (r"(?:the )?amount\s+(?:is\s+)?([+-]?\d+)\s*(?:taka\s+)?or more", "event.amount", "gte", 1),
+    (r"(?:the )?amount\s+(?:is\s+)?([+-]?\d+)\s*(?:taka\s+)?or less", "event.amount", "lte", 1),
     (r"(?:the )?amount\s+(?:is\s+)?(?:not equal to|different from)\s+([+-]?\d+)\s*(?:taka|tk)?", "event.amount", "neq", 1),
     (r"(?:the )?amount\s+(?:is\s+)?(?:at least|no less than)\s+([+-]?\d+)\s*(?:taka|tk)?", "event.amount", "gte", 1),
     (r"(?:the )?amount\s+(?:is\s+)?(?:more than|over|greater than|exceeds?)\s+([+-]?\d+)\s*(?:taka|tk)?", "event.amount", "gt", 1),
@@ -300,7 +302,7 @@ def _condition_text(text: str) -> str:
     if lead is None:
         raise CompilationFailed("rule has no condition")
     start = lead.end()
-    ends = [match.start() for pattern in (r"\bthen\b", r"\bonce that matches\b", r"\bwhen that matches\b")
+    ends = [start + match.start() for pattern in (r"\bthen\b", r"\bonce that matches\b", r"\bwhen that matches\b")
             if (match := re.search(pattern, text[start:], re.I))]
     outcome = re.search(r"\b(?:approve|hold|decline)\b", text[start:], re.I)
     if outcome:

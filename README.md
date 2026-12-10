@@ -1,6 +1,6 @@
 # Night-watch
 
-Python 3.10+ starter for the RUET Night Watch service. All modules use the standard library.
+Python 3.10+ service for the RUET Night Watch service. All modules use the standard library.
 
 ## Run from the repository root
 
@@ -25,6 +25,17 @@ shared.py defines the envelope, allowed event types, HTTP reply, rule program an
 2. C calls Rules.compile on start or update. CompilationFailed is a domain error for C to handle as 422. NotImplementedError only marks unfinished skeleton code.
 3. When a debit reaches the rule engine, C calls Rules.evaluate with a callback returning a pre-event fact value or None. B returns ordered reasons, IDs and the freeze request. C applies final overrides and money effects and returns Reply. A replays this exact reply for identical duplicates.
 
-## First integration check
+## Run the practice grader
 
-Replay the supplied Night_Watch_Night_0.json. In the original workspace this is in ../problem_set. Send sequence 4 before 3 using overlapping requests. Compare every delivery to the fixture. At sequence 6 expect HOLD, ACCOUNT_TAKEOVER, R-ATO-03, no freeze, and 65000 available. The included smoke test covers HTTP wiring only.
+Run `python practice_grader.py` to start a temporary local service and test it over HTTP.
+To test an existing service, use `python practice_grader.py https://your-service.example`.
+Each run uses fresh synthetic sessions and exits with status 1 if it loses marks.
+
+The grader replays the included Night 0, sends a 30-request burst, checks replay and
+validation errors, waits for a sequence gap, and opens a separate labelled fraud night.
+It prints the nine Section 11 weights, the Taka calculation, and individual mismatches.
+The cases and check assignments are local. Hidden nights, wording coverage and
+long-running availability can produce a different contest score.
+
+The service uses the team's local rule compiler and requires no API key. Run one
+server process per instance because each process stores its own sessions in memory.

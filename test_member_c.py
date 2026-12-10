@@ -82,7 +82,7 @@ class BankingTests(unittest.TestCase):
         self.assertEqual(self.transfer(100).body["decision"], "APPROVE")
 
     def test_practice_responses(self):
-        fixture = Path(__file__).resolve().parent.parent / "problem_set" / "Night_Watch_Night_0.json"
+        fixture = Path(__file__).resolve().parent / "Night_Watch_Night_0.json"
         if not fixture.is_file():
             self.skipTest("Practice fixture is distributed separately")
         night = Night()
